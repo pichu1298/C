@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traffic Light Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #10151d;
+      color: #edf2f7;
+    }
+
+    body {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px 20px;
+    }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.6rem, 4vw, 2.2rem);
+    }
+
+    #connection {
+      color: #9aa8b8;
+      font-size: 0.9rem;
+    }
+
+    #lights {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 18px;
+    }
+
+    .card {
+      padding: 20px;
+      border: 1px solid #293544;
+      border-radius: 14px;
+      background: #19222d;
+    }
+
+    .card h2 {
+      margin: 0 0 18px;
+      font-size: 1.15rem;
+    }
+
+    .signal {
+      display: flex;
+      gap: 13px;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .lamp {
+      width: 35px;
+      height: 35px;
+      border: 2px solid #394554;
+      border-radius: 50%;
+      background: #252e38;
+      opacity: 0.55;
+      transition: opacity 180ms ease, box-shadow 180ms ease, background 180ms ease;
+    }
+
+    .lamp.red.active {
+      background: #ff414b;
+      box-shadow: 0 0 8px #ff414b, 0 0 22px #ff414b99;
+      opacity: 1;
+    }
+
+    .lamp.yellow.active {
+      background: #ffd447;
+      box-shadow: 0 0 8px #ffd447, 0 0 22px #ffd44799;
+      opacity: 1;
+    }
+
+    .lamp.green.active {
+      background: #42e477;
+      box-shadow: 0 0 8px #42e477, 0 0 22px #42e47799;
+      opacity: 1;
+    }
+
+    .state {
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    .updated {
+      margin: 0;
+      color: #9aa8b8;
+      font-size: 0.85rem;
+    }
+
+    #empty {
+      color: #9aa8b8;
+      padding: 24px 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Traffic Light Dashboard</h1>
+    <span id="connection" role="status">Connecting to dashboard…</span>
+  </header>
+  <main>
+    <section id="lights" aria-live="polite"></section>
+    <p id="empty">Waiting for traffic light status messages…</p>
+  </main>
+
+  <script>
+    // References to page elements that JavaScript will update.
+    const lightsElement = document.getElementById("lights");
+    const emptyElement = document.getElementById("empty");
+    const connectionElement = document.getElementById("connection");
+
+    // Keeps existing DOM cards so refreshStatus updates them instead of rebuilding
+    // every card on each request.
+    const cards = new Map();
+
+    function createCard(lightId) {
+      // One card represents one MQTT topic ID, such as "light1" or "light2".
+      const card = document.createElement("article");
+      card.className = "card";
+
+      const title = document.createElement("h2");
+      title.textContent = lightId;
+      card.appendChild(title);
+
+      const signal = document.createElement("div");
+      signal.className = "signal";
+
+      const lamps = {};
+      for (const color of ["red", "yellow", "green"]) {
+        const lamp = document.createElement("span");
+        lamp.className = `lamp ${color}`;
+        lamp.setAttribute("aria-label", color);
+        signal.appendChild(lamp);
+        // Store lamps by MQTT payload value: RED, YELLOW, or GREEN.
+        lamps[color.toUpperCase()] = lamp;
+      }
+      card.appendChild(signal);
+
+      const state = document.createElement("p");
+      state.className = "state";
+      card.appendChild(state);
+
+      const updated = document.createElement("p");
+      updated.className = "updated";
+      card.appendChild(updated);
+
+      lightsElement.appendChild(card);
+      const item = {lamps, state, updated};
+      cards.set(lightId, item);
+      return item;
+    }
+
+    async function refreshStatus() {
+      try {
+        // Poll the Flask /status endpoint; no-cache prevents the browser from
+        // displaying an old copy of the JSON response.
+        const response = await fetch("/status", {cache: "no-store"});
+        if (!response.ok) {
+          throw new Error(`Status request failed: ${response.status}`);
+        }
+        const lights = await response.json();
+
+        for (const [lightId, details] of Object.entries(lights)) {
+          // Create the card on first sight, then update its state afterward.
+          const item = cards.get(lightId) || createCard(lightId);
+          item.state.textContent = details.state;
+          item.updated.textContent = `Last updated: ${new Date(details.updated_at).toLocaleString()}`;
+          for (const [color, lamp] of Object.entries(item.lamps)) {
+            // Only the lamp matching details.state receives the "active" CSS class.
+            lamp.classList.toggle("active", color === details.state);
+          }
+        }
+
+        emptyElement.hidden = Object.keys(lights).length > 0;
+        connectionElement.textContent = "Live";
+      } catch (error) {
+        connectionElement.textContent = "Dashboard unavailable";
+        console.error(error);
+      }
+    }
+
+    // Load immediately, then poll every 500 milliseconds for live updates.
+    refreshStatus();
+    window.setInterval(refreshStatus, 500);
+  </script>
+</body>
+</html>
